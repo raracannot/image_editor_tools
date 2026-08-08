@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.9] - 2026-08-08
+
+### Added
+- 5 种界面语言补充 22 条遗漏 UI 翻译（模糊/噪点/通道修改面板的枚举项、剪贴板导入与节点跳转操作符描述等），各语言条目从 419 增至 441
+
+### Changed
+- **Blender 5.2 兼容**：`gpu.types.Buffer` → numpy 回读的内存布局在 5.2 起变化（直接 `np.array` 即为行优先正确顺序，不再需要 `flatten('F')`）。`gpu_img_utils.buffer_to_npimg` / `write_buffer_to_image` / `_text_buffer` 按 `bpy.app.version >= (5, 2, 0)` 自动适配新旧布局，5.1 及以下行为不变
+- **贝塞尔扭曲**：另存/应用离屏回读统一改用 `buffer_to_npimg`，随版本自动适配
+- 多语言修正：法语「线性减淡」误用线性加深术语、德语「全局羽化」误译为模糊、英文「基础调色器/色深优化/法线转换」措辞、法语/俄语「色深优化」补明 bit depth
+- 更新 `docs/gpu_pitfalls.md`：回读章节改为按版本选择布局的说明
+
+### Fixed
+- 非中文界面下，模糊/噪点/通道修改面板的若干枚举项与剪贴板导入、节点跳转操作符描述此前未翻译（直接显示中文），现已补齐
+- 旧版 Blender（< 5.2）下 GPU 回读仍走 `flatten('F')` 快路，5.2+ 直接 reshape，两者均与 `foreach_set` 顺序一致
+
 ## [0.3.8] - 2026-06-26
 
 ### Fixed

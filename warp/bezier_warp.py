@@ -8,6 +8,7 @@ from gpu_extras.batch import batch_for_shader
 from ..engine_base import BaseEngine
 from .. import state
 from ..translation import pget_tmpl
+from ..utils.gpu_img_utils import buffer_to_npimg
 from .base_op import WarpModalBase
 
 
@@ -247,10 +248,7 @@ class MeshWarpEngine(BaseEngine):
                 buffer = fb.read_color(0, 0, img_w, img_h, 4, 0, 'FLOAT')
                 gpu.matrix.pop_projection(); gpu.matrix.pop()
             offscreen.free()
-            # pixel_data = np.array(buffer.to_list(), dtype=np.float32).ravel()
-            pixel_data = np.array(buffer, copy=False, dtype=np.float32).flatten('F')
-            
-            result = pixel_data.reshape(img_h, img_w, 4)
+            result = buffer_to_npimg(buffer, img_w, img_h)
             if not state._HAS_SRGB_SHADER:
                 from ..utils.np_img_utils import np_linear_to_srgb
                 result = np_linear_to_srgb(result)
@@ -318,9 +316,7 @@ class MeshWarpEngine(BaseEngine):
 
             offscreen.free()
 
-            # pixel_data = np.array(buffer.to_list(), dtype=np.float32).ravel()
-            pixel_data = np.array(buffer, copy=False, dtype=np.float32).flatten('F')
-            result = pixel_data.reshape(img_h, img_w, 4)
+            result = buffer_to_npimg(buffer, img_w, img_h)
             if not state._HAS_SRGB_SHADER:
                 from ..utils.np_img_utils import np_linear_to_srgb
                 result = np_linear_to_srgb(result)

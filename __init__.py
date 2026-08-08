@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Image Editor Master [图像超级工具]",
     "author": "RARA[来一点咖啡吗]",
-    "version": (0, 3, 8),
+    "version": (0, 3, 9),
     "blender": (4, 2, 0),
     'doc_url': 'https://space.bilibili.com/27284213',
     "location": "Image Editor > Sidebar(N-Panel) > Tool",

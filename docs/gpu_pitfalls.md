@@ -6,19 +6,22 @@
 
 ---
 
-## 1. `gpu.types.Buffer` → numpy 回读：只能用 `flatten('F')`
+## 1. `gpu.types.Buffer` → numpy 回读：按 Blender 版本选择布局
 
-`framebuffer.read_color(...)` 返回的 `gpu.types.Buffer`：
+`framebuffer.read_color(...)` 返回的 `gpu.types.Buffer`。**5.2 起内存布局变了**：
 
-- ❌ `np.array(buffer)` 直接转换会**错位**（按 (H,W,4) 索引时通道/行被打乱）。
-- ❌ `np.frombuffer(buffer, ...)` 报错：`underlying buffer is not C-contiguous`。
-- ✅ `np.array(buffer.to_list(), ...)` 正确，但**慢约 480 倍**（928×1232 上 543ms vs 1.1ms）。
-- ✅✅ `np.array(buffer, copy=False, dtype=np.float32).flatten('F')` —— 与 `to_list().ravel()`
-  **逐字节相同**、且快，正好是 `image.pixels.foreach_set` 需要的顺序（行优先、底到顶、RGBA）。
-  - 要 `(H,W,4)`：`.flatten('F').reshape((h, w, 4))`。
-  - 无需上下翻转（GL 离屏与 Blender 图像同为左下角原点）。
+- **Blender ≥ 5.2**：`np.array(buffer, copy=False, dtype=np.float32)` 直接就是行优先正确
+  顺序（与 `foreach_set` 一致），`.reshape((h, w, 4))` 即可，**无需 `flatten('F')`**。
+- **Blender < 5.2**：`np.array(buffer)` 直接转换会**错位**（按 (H,W,4) 索引时通道/行被打乱），
+  必须 `.flatten('F')` 才是正确的 `foreach_set` 顺序（与 `to_list().ravel()` 逐字节相同，
+  但快约 480 倍）。
+- ❌ `np.frombuffer(buffer, ...)` 两版都会报错：`underlying buffer is not C-contiguous`。
+- ✅ `np.array(buffer.to_list(), ...)` 两版都正确，但**慢约 480 倍**（928×1232 上 543ms vs 1.1ms），
+  仅作对照/兜底。
 
-> 实测结论，参考实现里那句看似"诡异"的 `flatten('F')` 其实是对的，别想当然改成 `ravel()`。
+> 库内统一封装为 `gpu_img_utils.buffer_to_npimg(buffer, w, h)`，已按
+> `bpy.app.version >= (5, 2, 0)` 自动适配，业务代码直接调用即可，无需关心版本。
+> 无需上下翻转（GL 离屏与 Blender 图像同为左下角原点）。
 
 ---
 
@@ -119,7 +122,8 @@ bug 在隔离测试里**永远复现不出来**（隔离测试一直"通过"，�
 ## 10. 方法论启示
 
 1. **移植参考代码先实测、别照抄假设**：色彩管理（`linear_to_srgb`）、位深（RGBA8）、回读
-   （`flatten('F')`）这些都要在目标 Blender 版本里验证后再决定保留/改写。
+   （`Buffer→numpy` 布局在 5.2 变化，`gpu_img_utils` 已按版本适配）这些都要在目标 Blender
+   版本里验证后再决定保留/改写。
 2. **复用已验证可用的路径**：显示沿用"图像→`from_image`→display shader"或"已工作的纹理"，
    能从构造上保证色彩/外观一致，少踩色彩管理的坑。
 3. **分清两种上下文**：事件上下文（可安全离屏+回读）vs 绘制回调（只宜直接画屏）。

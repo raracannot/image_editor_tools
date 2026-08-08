@@ -7,6 +7,11 @@ import numpy as np
 from mathutils import Matrix
 from gpu_extras.batch import batch_for_shader
 
+# Blender 5.2 起 gpu.types.Buffer → numpy 直接 np.array 即为行优先的正确
+# foreach_set 顺序，不再需要 flatten('F')（5.2 之前的 Buffer 直接转换会错位）。
+_BUF_NP_LAYOUT_VERSION = (5, 2, 0)
+_BUF_DIRECT_NP_OK = bpy.app.version >= _BUF_NP_LAYOUT_VERSION
+
 # ══════════════════════════════════════════════════════════════════════════════
 # gpu_img_utils —— 基于 GLSL/GPUOffScreen 的图像处理工具集
 #
@@ -15,10 +20,10 @@ from gpu_extras.batch import batch_for_shader
 # 统一约定（与 np_img_utils 完全一致，均经 Blender 实测确认）：
 #   · 图像数组：RGBA、float32、范围 [0,1]、形状 (H, W, 4)
 #   · 像素顺序：行优先、底到顶（Blender / OpenGL 原点在左下角），无需翻转
-#   · 回读：gpu.types.Buffer 直接 np.array 后按 (H,W,4) 索引会错位，
-#     np.frombuffer 也会因非连续报错。实测 np.array(buffer).flatten('F')
-#     恰好等于正确的 foreach_set 顺序（与 to_list().ravel() 逐字节相同，
-#     但快约 480 倍）；要 (H,W,4) 时再对该 flat 做 reshape。无需翻转。
+#   · 回读：Blender 5.2 起 gpu.types.Buffer 直接 np.array 即为行优先正确顺序
+#     （与 foreach_set 一致，无需翻转）；5.2 之前的旧版需 flatten('F') 才是
+#     正确顺序（与 to_list().ravel() 逐字节相同，但快约 480 倍）。
+#     库内按 _BUF_DIRECT_NP_OK 自动适配，调用方无需关心版本。
 #   · 采样：from_image 会按图像 colorspace 处理——sRGB 图会被线性化（0.5→0.214），
 #     与 np_img_utils 的裸值不一致。需裸值时用 tex_from_image_raw（foreach_get 读
 #     原始像素 + Buffer 直接上传 GPUTexture），它**不修改源图 colorspace**，可安全
@@ -190,9 +195,11 @@ def get_or_create_image(name, width, height):
 
 def buffer_to_npimg(buffer, width, height) -> np.ndarray:
     """回读 Buffer → numpy (H, W, 4) float32，与 blimg_2_npimg 同约定。
-    注意：gpu.types.Buffer 直接 np.array 后按 (H,W,4) 索引会错位；
-    实测 np.array(buffer).flatten('F') 恰好等于正确的 foreach_set 顺序
-    （与 to_list().ravel() 逐字节相同，但快约 480 倍），再 reshape 回 (H,W,4)。"""
+    5.2 前 gpu.types.Buffer 直接 np.array 后按 (H,W,4) 索引会错位，实测
+    flatten('F') 恰好等于正确的 foreach_set 顺序（与 to_list().ravel() 逐字节
+    相同，但快约 480 倍）；5.2 起直接转换即为行优先正确布局。已按版本自动适配。"""
+    if _BUF_DIRECT_NP_OK:
+        return np.array(buffer, copy=False, dtype=np.float32).reshape((height, width, 4))
     flat = np.array(buffer, copy=False, dtype=np.float32).flatten('F')
     return flat.reshape((height, width, 4))
 
@@ -200,7 +207,7 @@ def buffer_to_npimg(buffer, width, height) -> np.ndarray:
 def write_buffer_to_image(buffer, width, height, name):
     """回读 Buffer 直接写入（或新建）Blender 图像，返回该图像。"""
     img = get_or_create_image(name, width, height)
-    flat = np.array(buffer, copy=False, dtype=np.float32).flatten('F')
+    flat = buffer_to_npimg(buffer, width, height).ravel()
     img.pixels.foreach_set(flat)
     img.update()
     return img
@@ -409,7 +416,7 @@ def composite_transform_to_npimg(bg_image, fg_image,
 #   说明：以下提取自参考实现（Dynamic Sum Node 的 blur/scaler），并按本库约定
 #   适配：① 去掉 fragment 里的 linear_to_srgb（我们用 Non-Color 裸值采样，
 #   不能再做一次色彩转换）；② 离屏统一 RGBA32F；③ 共享 get_cached_shader；
-#   ④ 回读走 write_buffer_to_image / buffer_to_npimg 的 flatten('F') 快路。
+#   ④ 回读走 write_buffer_to_image / buffer_to_npimg 的快速回读（按版本自动适配）。
 #   ⑤ 这些都是"离屏渲染"函数，禁止在 POST_PIXEL 绘制回调里调用（见模块顶部"使用上下文"）。
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -848,7 +855,7 @@ def gpu_blur_npimg(np_array, radius, blur_type='box', blur_mode='edge',
 #
 #   用 blf 直接把字绘进离屏，自动按 blf.dimensions 计算画布尺寸，支持字间距、
 #   斜体错切、颜色。提取自 place_text._generate_text_image / 参考 text_texture_maker，
-#   适配本库约定：离屏 RGBA32F、回读走 flatten('F') 快路。
+#   适配本库约定：离屏 RGBA32F、回读走 buffer_to_npimg 快速回读（按版本自动适配）。
 #
 #   注意：
 #     · letter_spacing 为"像素值"（直接加到字间距，未按 font_size 缩放），
@@ -950,8 +957,8 @@ def _text_buffer(text, font_path, font_size, color, letter_spacing,
             except Exception:
                 pass
 
-    # buffer(底到顶, RGBA) → (H,W,4)。flatten('F') 即正确的 foreach_set 顺序
-    npimg = np.array(buffer, copy=False, dtype=np.float32).flatten('F').reshape((height, width, 4))
+    # buffer(底到顶, RGBA) → (H,W,4)。回读顺序由 buffer_to_npimg 按版本自动适配
+    npimg = buffer_to_npimg(buffer, width, height)
     if solid_rgb:
         # RGB 填纯色，仅保留 alpha 作蒙版 → 消除边缘黑底渗出
         npimg[..., 0] = color[0]
